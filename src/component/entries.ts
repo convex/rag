@@ -11,7 +11,7 @@ import {
   paginationOptsValidator,
   PaginationResult,
 } from "convex/server";
-import { v } from "convex/values";
+import { v, type ObjectType } from "convex/values";
 import type { ChunkerAction, OnComplete } from "../shared.js";
 import {
   statuses,
@@ -37,6 +37,7 @@ import {
 import { deleteChunksPageHandler, insertChunks } from "./chunks.js";
 import {
   getCompatibleNamespaceHandler,
+  getOrCreateNamespaceHandler,
   getPreviousEntry,
   publicEntry,
   publicNamespace,
@@ -54,11 +55,44 @@ const workpool = new Workpool(components.workpool, {
   maxParallelism: 10,
 });
 
+async function resolveNamespaceForAdd(
+  ctx: MutationCtx,
+  namespaceId: Id<"namespaces"> | undefined,
+  namespaceArgs: ObjectType<typeof vNamespaceLookupArgs> | undefined,
+): Promise<{ namespaceId: Id<"namespaces">; namespace: Doc<"namespaces"> }> {
+  if (namespaceId !== undefined) {
+    assert(
+      namespaceArgs === undefined,
+      "Cannot specify both entry.namespaceId and namespace",
+    );
+    const namespace = await ctx.db.get("namespaces", namespaceId);
+    assert(namespace, `Namespace ${namespaceId} not found`);
+    return { namespaceId, namespace };
+  }
+  assert(
+    namespaceArgs !== undefined,
+    "Either entry.namespaceId or namespace must be provided",
+  );
+  const { namespaceId: resolvedId } = await getOrCreateNamespaceHandler(ctx, {
+    ...namespaceArgs,
+    status: "ready",
+  });
+  const namespace = await ctx.db.get("namespaces", resolvedId);
+  assert(namespace, `Namespace ${resolvedId} not found`);
+  return { namespaceId: resolvedId, namespace };
+}
+
 export const addAsync = mutation({
   args: {
     entry: v.object({
-      ...omit(schema.tables.entries.validator.fields, ["version", "status"]),
+      ...omit(schema.tables.entries.validator.fields, [
+        "version",
+        "status",
+        "namespaceId",
+      ]),
+      namespaceId: v.optional(v.id("namespaces")),
     }),
+    namespace: v.optional(v.object(vNamespaceLookupArgs)),
     onComplete: v.optional(v.string()),
     chunker: v.string(),
   },
@@ -68,14 +102,18 @@ export const addAsync = mutation({
     created: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const { namespaceId, key } = args.entry;
-    const namespace = await ctx.db.get("namespaces", namespaceId);
-    assert(namespace, `Namespace ${namespaceId} not found`);
+    const { namespaceId, namespace } = await resolveNamespaceForAdd(
+      ctx,
+      args.entry.namespaceId,
+      args.namespace,
+    );
+    const { key } = args.entry;
+    const entryWithNamespace = { ...args.entry, namespaceId };
     // iterate through the latest versions of the entry
     const existing = await findExistingEntry(ctx, namespaceId, key);
     if (
       existing?.status.kind === "ready" &&
-      entryIsSame(existing, args.entry)
+      entryIsSame(existing, entryWithNamespace)
     ) {
       return {
         entryId: existing._id,
@@ -89,7 +127,7 @@ export const addAsync = mutation({
       onComplete: args.onComplete,
     };
     const entryId = await ctx.db.insert("entries", {
-      ...args.entry,
+      ...entryWithNamespace,
       version,
       status,
     });
@@ -101,7 +139,7 @@ export const addAsync = mutation({
       {
         namespace: publicNamespace(namespace),
         entry: publicEntry({
-          ...args.entry,
+          ...entryWithNamespace,
           _id: entryId,
           status: status,
         }),
@@ -194,8 +232,14 @@ async function findExistingEntry(
 export const add = mutation({
   args: {
     entry: v.object({
-      ...omit(schema.tables.entries.validator.fields, ["version", "status"]),
+      ...omit(schema.tables.entries.validator.fields, [
+        "version",
+        "status",
+        "namespaceId",
+      ]),
+      namespaceId: v.optional(v.id("namespaces")),
     }),
+    namespace: v.optional(v.object(vNamespaceLookupArgs)),
     onComplete: v.optional(v.string()),
     // If we can commit all chunks at the same time, the status is "ready"
     allChunks: v.optional(v.array(vCreateChunkArgs)),
@@ -206,14 +250,18 @@ export const add = mutation({
     created: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const { namespaceId, key } = args.entry;
-    const namespace = await ctx.db.get("namespaces", namespaceId);
-    assert(namespace, `Namespace ${namespaceId} not found`);
+    const { namespaceId } = await resolveNamespaceForAdd(
+      ctx,
+      args.entry.namespaceId,
+      args.namespace,
+    );
+    const { key } = args.entry;
+    const entryWithNamespace = { ...args.entry, namespaceId };
     // iterate through the latest versions of the entry
     const existing = await findExistingEntry(ctx, namespaceId, key);
     if (
       existing?.status.kind === "ready" &&
-      entryIsSame(existing, args.entry)
+      entryIsSame(existing, entryWithNamespace)
     ) {
       return {
         entryId: existing._id,
@@ -223,7 +271,7 @@ export const add = mutation({
     }
     const version = existing ? existing.version + 1 : 0;
     const entryId = await ctx.db.insert("entries", {
-      ...args.entry,
+      ...entryWithNamespace,
       version,
       status: { kind: "pending", onComplete: args.onComplete },
     });

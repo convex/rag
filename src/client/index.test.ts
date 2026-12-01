@@ -189,7 +189,73 @@ const copyEntryMutation = app.mutation({
   handler: copyStoredEntry,
 });
 
-const { api, createTest } = app.defineModules({
+const simpleChunkerAction = rag.defineChunkerAction(async () => ({
+  chunks: [
+    {
+      text: "Async chunk",
+      embedding: dummyEmbeddings("Async chunk"),
+    },
+  ],
+}));
+
+const addWithMutationCount = app.action({
+  args: {
+    namespace: v.string(),
+    key: v.string(),
+    text: v.string(),
+  },
+  handler: async (ctx, args) => {
+    let runMutationCount = 0;
+    const countedCtx: Pick<
+      GenericActionCtx<GenericDataModel>,
+      "runMutation"
+    > = {
+      runMutation: (...mutationArgs) => {
+        runMutationCount++;
+        return ctx.runMutation(...mutationArgs);
+      },
+    };
+    const result = await rag.add(countedCtx, {
+      namespace: args.namespace,
+      key: args.key,
+      chunks: [
+        {
+          text: args.text,
+          metadata: {},
+          embedding: dummyEmbeddings(args.text),
+        },
+      ],
+    });
+    return { ...result, runMutationCount };
+  },
+});
+
+const addAsyncWithMutationCount = app.action({
+  args: {
+    namespace: v.string(),
+    key: v.string(),
+  },
+  handler: async (ctx, args) => {
+    let runMutationCount = 0;
+    const countedCtx: Pick<
+      GenericActionCtx<GenericDataModel>,
+      "runMutation"
+    > = {
+      runMutation: (...mutationArgs) => {
+        runMutationCount++;
+        return ctx.runMutation(...mutationArgs);
+      },
+    };
+    const result = await rag.addAsync(countedCtx, {
+      namespace: args.namespace,
+      key: args.key,
+      chunkerAction: internal.fns.simpleChunkerAction,
+    });
+    return { ...result, runMutationCount };
+  },
+});
+
+const { api, internal, createTest } = app.defineModules({
   fns: {
     findEntryByContentHash,
     add,
@@ -198,6 +264,9 @@ const { api, createTest } = app.defineModules({
     seedLargeEntry,
     copyEntryAction,
     copyEntryMutation,
+    simpleChunkerAction,
+    addWithMutationCount,
+    addAsyncWithMutationCount,
   },
 });
 
@@ -773,6 +842,40 @@ Chunk 4 contents`,
       expect(
         await generateAndGetInstructions({ system: "Answer in German." }),
       ).toBe("Answer in German.");
+    });
+  });
+
+  describe("atomic namespace resolution in add and addAsync", () => {
+    test("add with namespace name runs in a single component mutation", async () => {
+      const t = createTest();
+
+      const first = await t.action(api.fns.addWithMutationCount, {
+        namespace: "single-mutation-ns",
+        key: "doc-1",
+        text: "Hello atomic namespace",
+      });
+      expect(first.created).toBe(true);
+      expect(first.status).toBe("ready");
+      expect(first.runMutationCount).toBe(1);
+
+      const searchResult = await t.action(api.fns.search, {
+        embedding: dummyEmbeddings("Hello atomic namespace"),
+        namespace: "single-mutation-ns",
+        limit: 5,
+      });
+      expect(searchResult.entries).toHaveLength(1);
+      expect(searchResult.entries[0].entryId).toBe(first.entryId);
+    });
+
+    test("addAsync with namespace name runs in a single component mutation", async () => {
+      const t = createTest();
+
+      const result = await t.action(api.fns.addAsyncWithMutationCount, {
+        namespace: "single-mutation-async-ns",
+        key: "async-doc-1",
+      });
+      expect(result.status).toBe("pending");
+      expect(result.runMutationCount).toBe(1);
     });
   });
 });
