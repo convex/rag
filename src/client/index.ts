@@ -120,6 +120,21 @@ export class RAG<
     },
   ) {}
 
+  private getNamespaceArgs(args: NamespaceSelection) {
+    if ("namespaceId" in args) {
+      return { namespaceId: args.namespaceId, namespace: undefined };
+    }
+    return {
+      namespaceId: undefined,
+      namespace: {
+        namespace: args.namespace,
+        modelId: getModelId(this.options.textEmbeddingModel),
+        dimension: this.options.embeddingDimension,
+        filterNames: this.options.filterNames ?? [],
+      },
+    };
+  }
+
   /**
    * Add an entry to the store. It will chunk the text with the `defaultChunker`
    * if you don't provide chunks, and embed the chunks with the default model
@@ -168,17 +183,6 @@ export class RAG<
     replacedEntry: Entry<FitlerSchemas, EntryMetadata> | null;
     usage: EmbeddingModelUsage;
   }> {
-    let namespaceId: NamespaceId;
-    if ("namespaceId" in args) {
-      namespaceId = args.namespaceId;
-    } else {
-      const namespace = await this.getOrCreateNamespace(ctx, {
-        namespace: args.namespace,
-        status: "ready",
-      });
-      namespaceId = namespace.namespaceId;
-    }
-
     validateAddFilterValues(args.filterValues, this.options.filterNames);
 
     const chunks = args.chunks ?? defaultChunker(args.text);
@@ -196,18 +200,21 @@ export class RAG<
     const onComplete =
       args.onComplete && (await createFunctionHandle(args.onComplete));
 
+    const namespaceArgs = this.getNamespaceArgs(args);
+
     const { entryId, status, created } = await ctx.runMutation(
       this.component.entries.add,
       {
         entry: {
           key: args.key,
-          namespaceId,
+          namespaceId: namespaceArgs.namespaceId,
           title: args.title,
           metadata: args.metadata,
           filterValues: args.filterValues ?? [],
           importance: args.importance ?? 1,
           contentHash: args.contentHash,
         },
+        namespace: namespaceArgs.namespace,
         onComplete,
         allChunks,
       },
@@ -328,17 +335,6 @@ export class RAG<
         chunkerAction: ChunkerAction;
       },
   ): Promise<{ entryId: EntryId; status: "ready" | "pending" }> {
-    let namespaceId: NamespaceId;
-    if ("namespaceId" in args) {
-      namespaceId = args.namespaceId;
-    } else {
-      const namespace = await this.getOrCreateNamespace(ctx, {
-        namespace: args.namespace,
-        status: "ready",
-      });
-      namespaceId = namespace.namespaceId;
-    }
-
     validateAddFilterValues(args.filterValues, this.options.filterNames);
 
     const onComplete = args.onComplete
@@ -346,18 +342,21 @@ export class RAG<
       : undefined;
     const chunker = await createFunctionHandle(args.chunkerAction);
 
+    const namespaceArgs = this.getNamespaceArgs(args);
+
     const { entryId, status } = await ctx.runMutation(
       this.component.entries.addAsync,
       {
         entry: {
           key: args.key,
-          namespaceId,
+          namespaceId: namespaceArgs.namespaceId,
           title: args.title,
           metadata: args.metadata,
           filterValues: args.filterValues ?? [],
           importance: args.importance ?? 1,
           contentHash: args.contentHash,
         },
+        namespace: namespaceArgs.namespace,
         onComplete,
         chunker,
       },

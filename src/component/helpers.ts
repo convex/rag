@@ -1,15 +1,19 @@
+import { assert } from "convex-helpers";
+import { mergedStream, stream } from "convex-helpers/server/stream";
 import type { ObjectType, Value } from "convex/values";
 import {
   Entry,
   EntryFilter,
   EntryId,
   filterNamesContain,
+  statuses,
   type Namespace,
   type NamespaceId,
+  type OnCompleteNamespace,
 } from "../shared.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import { type QueryCtx } from "./_generated/server.js";
-import { StatusWithOnComplete, v } from "./schema.js";
+import { type MutationCtx, type QueryCtx } from "./_generated/server.js";
+import { schema, StatusWithOnComplete, v } from "./schema.js";
 
 export function publicNamespace(namespace: Doc<"namespaces">): Namespace {
   const { _id, _creationTime, status, ...rest } = namespace;
@@ -104,6 +108,152 @@ export function namespaceIsCompatible(
   }
 
   return true;
+}
+
+async function runOnCompleteNamespace(
+  ctx: MutationCtx,
+  onComplete: string | undefined,
+  namespace: Doc<"namespaces">,
+  replacedNamespace: Doc<"namespaces"> | null,
+) {
+  const onCompleteFn = onComplete as unknown as OnCompleteNamespace;
+  if (!onCompleteFn) {
+    throw new Error(`On complete function ${onComplete} not found`);
+  }
+  await ctx.runMutation(onCompleteFn, {
+    namespace: publicNamespace(namespace),
+    replacedNamespace: replacedNamespace
+      ? publicNamespace(replacedNamespace)
+      : null,
+  });
+}
+
+export async function promoteNamespaceToReadyHandler(
+  ctx: MutationCtx,
+  args: { namespaceId: Id<"namespaces"> },
+) {
+  const namespace = await ctx.db.get("namespaces", args.namespaceId);
+  assert(namespace, `Namespace ${args.namespaceId} not found`);
+  if (namespace.status.kind === "ready") {
+    console.debug(
+      `Namespace ${args.namespaceId} is already ready, not promoting`,
+    );
+    return { replacedNamespace: null };
+  } else if (namespace.status.kind === "replaced") {
+    console.debug(
+      `Namespace ${args.namespaceId} is already replaced, not promoting and returning itself`,
+    );
+    return { replacedNamespace: publicNamespace(namespace) };
+  }
+  const previousNamespace = await ctx.db
+    .query("namespaces")
+    .withIndex("status_namespace_version", (q) =>
+      q.eq("status.kind", "ready").eq("namespace", namespace.namespace),
+    )
+    .order("desc")
+    .unique();
+  if (previousNamespace) {
+    // First mark the previous namespace as replaced,
+    // so there are never two "ready" namespaces.
+    previousNamespace.status = { kind: "replaced", replacedAt: Date.now() };
+    await ctx.db.replace(
+      "namespaces",
+      previousNamespace._id,
+      previousNamespace,
+    );
+  }
+  // Only then mark the current namespace as ready,
+  // so there are never two "ready" namespaces.
+  const previousStatus = namespace.status;
+  namespace.status = { kind: "ready" };
+  await ctx.db.replace("namespaces", args.namespaceId, namespace);
+  // Then run the onComplete function where it can observe itself as "ready".
+  if (previousStatus.kind === "pending" && previousStatus.onComplete) {
+    await runOnCompleteNamespace(
+      ctx,
+      previousStatus.onComplete,
+      namespace,
+      previousNamespace,
+    );
+  }
+  const previousPendingNamespaces = await ctx.db
+    .query("namespaces")
+    .withIndex("status_namespace_version", (q) =>
+      q
+        .eq("status.kind", "pending")
+        .eq("namespace", namespace.namespace)
+        .lt("version", namespace.version),
+    )
+    .collect();
+  // Then mark all previous pending namespaces as replaced,
+  // so they can observe the new namespace and onComplete side-effects.
+  await Promise.all(
+    previousPendingNamespaces.map(async (ns) => {
+      const prevStatus = ns.status;
+      ns.status = { kind: "replaced", replacedAt: Date.now() };
+      await ctx.db.replace("namespaces", ns._id, ns);
+      if (prevStatus.kind === "pending" && prevStatus.onComplete) {
+        await runOnCompleteNamespace(ctx, prevStatus.onComplete, ns, null);
+      }
+    }),
+  );
+  return {
+    replacedNamespace: previousNamespace
+      ? publicNamespace(previousNamespace)
+      : null,
+  };
+}
+
+export async function getOrCreateNamespaceHandler(
+  ctx: MutationCtx,
+  args: {
+    namespace: string;
+    status: "pending" | "ready";
+    onComplete?: string;
+    modelId: string;
+    dimension: number;
+    filterNames: string[];
+  },
+) {
+  const { status, onComplete, ...rest } = args;
+  const iter = mergedStream(
+    statuses.map((s) =>
+      stream(ctx.db, schema)
+        .query("namespaces")
+        .withIndex("status_namespace_version", (q) =>
+          q.eq("status.kind", s).eq("namespace", args.namespace),
+        )
+        .order("desc"),
+    ),
+    ["version"],
+  );
+
+  let version: number = 0;
+  for await (const existing of iter) {
+    if (!version) version = existing.version + 1;
+    if (existing.status.kind !== args.status) {
+      continue;
+    }
+    // see if it's compatible
+    if (namespaceIsCompatible(existing, args)) {
+      return {
+        namespaceId: existing._id,
+        status: existing.status.kind,
+      };
+    }
+  }
+  const namespaceId = await ctx.db.insert("namespaces", {
+    status: { kind: "pending", onComplete },
+    version,
+    ...rest,
+  });
+  if (status === "ready") {
+    await promoteNamespaceToReadyHandler(ctx, { namespaceId });
+  }
+  return {
+    namespaceId,
+    status,
+  };
 }
 
 export async function getPreviousEntry(ctx: QueryCtx, entry: Doc<"entries">) {

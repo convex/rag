@@ -758,4 +758,88 @@ describe("entries", () => {
     expect(remainingEntries[0].version).toBe(2);
     expect(remainingEntries[0]._id).toBe(result3.entryId);
   });
+
+  test("add resolves or creates namespace atomically when namespace args are passed", async () => {
+    const t = initConvexTest();
+    const namespaceArgs = {
+      namespace: "atomic-namespace",
+      modelId: "test-model",
+      dimension: 128,
+      filterNames: [],
+    };
+
+    const first = await t.mutation(api.entries.add, {
+      entry: {
+        key: "first-key",
+        importance: 0.5,
+        filterValues: [],
+        contentHash: "hash1",
+        title: "First Entry",
+      },
+      namespace: namespaceArgs,
+      allChunks: [],
+    });
+
+    expect(first.created).toBe(true);
+    expect(first.status).toBe("ready");
+
+    const second = await t.mutation(api.entries.add, {
+      entry: {
+        key: "second-key",
+        importance: 0.5,
+        filterValues: [],
+        contentHash: "hash2",
+        title: "Second Entry",
+      },
+      namespace: namespaceArgs,
+      allChunks: [],
+    });
+
+    expect(second.created).toBe(true);
+    expect(second.status).toBe("ready");
+
+    const { namespaces, firstEntry, secondEntry } = await t.run(async (ctx) => {
+      return {
+        namespaces: await ctx.db.query("namespaces").collect(),
+        firstEntry: await ctx.db.get("entries", first.entryId),
+        secondEntry: await ctx.db.get("entries", second.entryId),
+      };
+    });
+
+    expect(namespaces).toHaveLength(1);
+    expect(namespaces[0].namespace).toBe("atomic-namespace");
+    expect(namespaces[0].status.kind).toBe("ready");
+    expect(firstEntry!.namespaceId).toBe(namespaces[0]._id);
+    expect(secondEntry!.namespaceId).toBe(namespaces[0]._id);
+  });
+
+  test("add validates that exactly one of entry.namespaceId or namespace is provided", async () => {
+    const t = initConvexTest();
+    const namespaceId = await setupTestNamespace(t);
+
+    await expect(
+      t.mutation(api.entries.add, {
+        entry: {
+          key: "missing-ns",
+          importance: 0.5,
+          filterValues: [],
+          contentHash: "hash1",
+        },
+        allChunks: [],
+      }),
+    ).rejects.toThrow("Either entry.namespaceId or namespace must be provided");
+
+    await expect(
+      t.mutation(api.entries.add, {
+        entry: testEntryArgs(namespaceId, "both-ns"),
+        namespace: {
+          namespace: "test-namespace",
+          modelId: "test-model",
+          dimension: 128,
+          filterNames: [],
+        },
+        allChunks: [],
+      }),
+    ).rejects.toThrow("Cannot specify both entry.namespaceId and namespace");
+  });
 });
