@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.10
+
+### Patch Changes
+
+- Update the internal Workpool dependency to 0.5.x. This requires Convex 1.47 or
+  later.
+
 ## 0.7.9
 
 ### Patch Changes
