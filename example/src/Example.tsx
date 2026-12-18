@@ -2,7 +2,7 @@ import "./Example.css";
 import { useConvex } from "convex/react";
 import { usePaginatedQuery } from "convex-helpers/react";
 import { api } from "../convex/_generated/api";
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState } from "react";
 import type { EntryFilter, SearchResult, SearchType } from "@convex-dev/rag";
 import type { Filters, PublicFile } from "../convex/example";
 import { MarkdownRenderer } from "./MarkdownRenderer";
@@ -211,28 +211,30 @@ function Example() {
     ],
   );
 
+  const changeSearchScope = (scope: SearchScope) => {
+    if (scope === searchScope) return;
+    setSearchScope(scope);
+    setSearchResults(null);
+    setQuestionResult(null);
+  };
+
   const handleFileSelect = (file: PublicFile | null) => {
     setSelectedDocument(file);
     if (file) {
-      setSearchScope("file");
+      changeSearchScope("file");
     }
   };
 
   const handleCategorySelect = (category: string) => {
     setSelectedCategory(category);
-    setSearchScope("category");
+    changeSearchScope("category");
   };
 
   const handleSearchTypeChange = (type: SearchScope, global: boolean) => {
-    setSearchScope(type);
+    changeSearchScope(type);
     setSearchGlobal(global);
     setSelectedDocument(null);
   };
-
-  useEffect(() => {
-    setSearchResults(null);
-    setQuestionResult(null);
-  }, [searchScope]);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 flex">
@@ -256,7 +258,7 @@ function Example() {
           onSearch={handleSearch}
           isSearching={isSearching}
           searchScope={searchScope}
-          setSearchScope={setSearchScope}
+          setSearchScope={changeSearchScope}
           searchGlobal={searchGlobal}
           setSearchGlobal={setSearchGlobal}
           categorySearchGlobal={categorySearchGlobal}
