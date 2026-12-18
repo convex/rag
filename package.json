@@ -82,7 +82,7 @@
     "@arethetypeswrong/cli": "0.18.6",
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
-    "@convex-dev/eslint-plugin": "6.0.0",
+    "@convex-dev/eslint-plugin": "6.0.1",
     "@convex-dev/workpool": "0.5.1",
     "@edge-runtime/vm": "5.0.0",
     "@eslint/eslintrc": "3.3.7",
@@ -119,7 +119,7 @@
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
-    "vite": "7.3.6",
+    "vite": "7.3.8",
     "vitest": "5.1.2"
   },
   "types": "./dist/client/index.d.ts",
