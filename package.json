@@ -78,7 +78,7 @@
     "convex-helpers": "^0.1.127"
   },
   "devDependencies": {
-    "@ai-sdk/openai": "4.0.134",
+    "@ai-sdk/openai": "4.0.136",
     "@arethetypeswrong/cli": "0.18.6",
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
@@ -97,7 +97,7 @@
     "@typescript-eslint/eslint-plugin": "8.76.0",
     "@typescript-eslint/parser": "8.76.0",
     "@vitejs/plugin-react": "5.2.0",
-    "ai": "7.1.5",
+    "ai": "7.1.7",
     "autoprefixer": "10.7.1",
     "chokidar-cli": "3.0.0",
     "convex": "1.51.2",
