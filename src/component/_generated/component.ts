@@ -94,8 +94,14 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             importance: number;
             key?: string;
             metadata?: Record<string, any>;
-            namespaceId: string;
+            namespaceId?: string;
             title?: string;
+          };
+          namespace?: {
+            dimension: number;
+            filterNames: Array<string>;
+            modelId: string;
+            namespace: string;
           };
           onComplete?: string;
         },
@@ -117,8 +123,14 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             importance: number;
             key?: string;
             metadata?: Record<string, any>;
-            namespaceId: string;
+            namespaceId?: string;
             title?: string;
+          };
+          namespace?: {
+            dimension: number;
+            filterNames: Array<string>;
+            modelId: string;
+            namespace: string;
           };
           onComplete?: string;
         },
